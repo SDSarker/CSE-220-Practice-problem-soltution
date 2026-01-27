@@ -1,146 +1,155 @@
 import numpy as np
 import matplotlib.pyplot as plt
+import os
 
-class Signal:
-    def __init__(self, INF):
-        self.INF=INF
-        self.n=2*INF +1
-        self.signal=np.zeros(self.n)
+class ContinuousSignal:
+    def __init__(self, func):
+        self.func = func
 
-    def set_value_at_time(self, t, value):
-        if(t<-self.INF or t>self.INF):
-            print(f'Error: Time {t} out of bound')
-        else:
-            self.signal[t+self.INF]=value
 
-    def shift(self, k):
-        temp=self.signal
-        newINF=self.INF+abs(k)
-        newSignal=Signal(newINF)
+    def shift(self, t_shift):
+        def shifted_func(t):
+            return self.func(t - t_shift)
+        return ContinuousSignal(shifted_func)
 
-        #oldSignal er -INF => newSignal er startIdx
-        startIdx=newINF-self.INF + k
-        #oldSignal er +INF => newSignal er endIdx
-        endIdx=startIdx+self.n
-        newSignal.signal[startIdx:endIdx]=self.signal[:]
-        return newSignal
-            
 
     def add(self, other):
-        inf=max(self.INF,other.INF)
-        temp=Signal(inf)
+        def added_func(t):
+            return self.func(t) + other.func(t)
+        return ContinuousSignal(added_func)
+
+
+    def multiply(self, other):
+        def multiplied_func(t):
+            return self.func(t) * other.func(t)
+        return ContinuousSignal(multiplied_func)
+
+
+    def multiply_const_factor(self, scalar):
+        def scaled_func(t):
+            return scalar * self.func(t)
+        return ContinuousSignal(scaled_func)
+
+
+    def plot(self, t_min, t_max, num_points=500, title="Continuous Signal", ax=None):
+        t = np.linspace(t_min, t_max, num_points)
+        y = self.func(t)
+        if ax is None:
+            plt.figure(figsize=(8, 4))
+            plt.plot(t, y)
+            plt.title(title)
+            plt.xlabel("t (Time)")
+            plt.ylabel("x(t)")
+            plt.grid(True)
+        else:
+            ax.plot(t, y)
+            ax.set_title(title)
+            ax.grid(True)
+
+
+class LTI_Continuous:
+    def __init__(self, impulse_response):
+        self.h = impulse_response
+
+
+    def linear_combination_of_impulses(self, input_signal, delta, t_range):
+        impulses = []
+        coeffs = []
         
-        #adding self
-        start=inf-self.INF
-        end=start+self.n
-        temp.signal[start:end]=self.signal[:]
-
-        #adding other
-        start=inf-other.INF
-        end=start+other.n
-        temp.signal[start:end]+=other.signal[:]
+        def base_rect(t):
+            return np.where((t >= 0) & (t < delta), 1.0/delta, 0.0)
         
-        return temp
-
-
-    def multiply(self, scalar):
-        temp=Signal(self.INF)
-        temp.signal=self.signal*scalar
-        return temp
-
-    def plot(self, title="Discrete Signal"):
-        t=np.arange(-self.INF,self.INF+1)
+        t_min, t_max = t_range
         
-        plt.figure(figsize=(10,4))
-        plt.stem(t,self.signal,basefmt=" ", linefmt='b-',markerfmt='bo')
-        plt.title(title)
-        plt.xlabel("n (time)")
-        plt.ylabel("Amplitude")
-
-        plt.grid(True,which="both")
+        tk_values = np.arange(t_min, t_max, delta)
         
+        for tk in tk_values:
+            
+            ck = input_signal.func(tk) * delta
+            
+            # Shifted impulse: delta_delta(t - tk) [cite: 35, 38]
+            shifted_pulse = ContinuousSignal(lambda t, tk_val=tk: base_rect(t - tk_val))
+            
+            impulses.append(shifted_pulse)
+            coeffs.append(ck)
+            
+        return impulses, coeffs
 
-class LTI_System:
-    def __init__(self, impulse_response: Signal):
-        self.h=impulse_response
+    def output_approx(self, input_signal, delta):
+        raise NotImplementedError("Not required for this practice.")
 
-    def linear_combination_of_impulses(self, input_signal: Signal):
-        # Decompose the signal into impulses and corresponding coefficients
-        impulses=[]
-        coeff=[]
+def main():
+    
+    output_dir = "continuous_practice"
+    if not os.path.exists(output_dir):
+        os.makedirs(output_dir)
 
-        for i,val in enumerate(input_signal.signal):
-            if(val!=0):
-                time=i-input_signal.INF
+    
+    def unit_step(t):
+        return np.where(t >= 0, 1.0, 0.0)
+    
+    
+    def input_func(t):
+        return np.exp(-t) * unit_step(t)
+    
+    T = 3
+    x = ContinuousSignal(input_func)
+    h = ContinuousSignal(unit_step)
+    system = LTI_Continuous(h)
 
-                pulse=Signal(0)
-                pulse.set_value_at_time(0,1)
-                pulse=pulse.shift(time)
+    # Figure 1: Input Signal [cite: 56]
+    plt.figure(figsize=(8, 4))
+    x.plot(-T, T, title=f"Figure 1: Input Signal x(t), INF={T}")
+    plt.savefig(f"{output_dir}/figure1_input.png")
+    plt.close()
 
-                impulses.append(pulse)
-                coeff.append(val)
-        return impulses,coeff
+    # Figure 2: Reconstruction and Grid [cite: 73, 74]
+    delta_val = 0.5
+    imps, cks = system.linear_combination_of_impulses(x, delta_val, (-T, T))
+    
+    def reconstructed_func(t):
+        # x_hat(t) = sum of c_k * impulse_k(t) [cite: 52, 53]
+        total = 0
+        for c, imp in zip(cks, imps):
+            total += c * imp.func(t)
+        return total
 
-    def output(self, input_signal: Signal):
-        y=Signal(0)
+    # Plot grid (truncated for brevity, same logic as discrete plot)
+    fig, axes = plt.subplots(4, 3, figsize=(15, 12))
+    axes = axes.flatten()
+    for i in range(min(11, len(cks))):
+        # Component x_k(t) = c_k * delta_delta(t - t_k) [cite: 74]
+        def comp_func(t, coeff=cks[i], pulse=imps[i]):
+            return coeff * pulse.func(t)
+        ContinuousSignal(comp_func).plot(-T, T, ax=axes[i], title=f"Component {i}")
+    
+    ContinuousSignal(reconstructed_func).plot(-T, T, ax=axes[11], title="Reconstructed Signal [cite: 74]")
+    plt.savefig(f"{output_dir}/figure2_grid.png")
+    plt.close()
 
-        impulses,coeff=self.linear_combination_of_impulses(input_signal)
+    # Figure 3: Varying Delta [cite: 75, 77]
+    deltas = [0.5, 0.1, 0.05, 0.01]
+    fig3, axes3 = plt.subplots(2, 2, figsize=(12, 10))
+    axes3 = axes3.flatten()
+
+    for i, d in enumerate(deltas):
+        cur_imps, cur_cks = system.linear_combination_of_impulses(x, d, (-T, T))
         
-        for delta, coeff in zip(impulses,coeff):
-            i=np.argmax(delta.signal)
-            time=i-delta.INF
+        def rec_overlay(t, cs=cur_cks, ms=cur_imps):
+            res = 0
+            for c_val, m_val in zip(cs, ms):
+                res += c_val * m_val.func(t)
+            return res
+        
+        t_vals = np.linspace(-T, T, 500)
+        axes3[i].plot(t_vals, x.func(t_vals), label="x(t) [cite: 77]")
+        axes3[i].plot(t_vals, rec_overlay(t_vals), '--', label=f"Reconstructed ($\Delta={d}$)")
+        axes3[i].set_title(f"$\Delta = {d}$")
+        axes3[i].legend()
 
-            h_shifted=self.h.shift(time)
-            h_scaled=h_shifted.multiply(coeff)
-
-            y=y.add(h_scaled)
-
-        return y
-        #will trim the 0 from both sides
-        # non_zero_indices = np.nonzero(y.signal)[0]
-        # min_idx = non_zero_indices[0]
-        # max_idx = non_zero_indices[-1]
-
-        # min_t = min_idx - y.INF
-        # max_t = max_idx - y.INF
-
-        # new_INF = max(abs(min_t), abs(max_t))
-
-        # trimmed_y = Signal(new_INF)
-        # start = min_t + new_INF
-        # end = max_t + new_INF + 1
-
-        # trimmed_y.signal[start:end] = y.signal[min_idx : max_idx + 1]
-
-        # return trimmed_y
-
-
-
+    plt.savefig(f"{output_dir}/figure3_varying_delta.png")
+    plt.show()
 
 if __name__ == "__main__":
-    print("Ekhane asche")
-    INF = 10
-    # Input signal x(n)
-    x = Signal(INF)
-    x.set_value_at_time(-2, 1)
-    x.set_value_at_time(0, 2)
-    x.set_value_at_time(3, -1)
+    main()
 
-    x.plot("Input Signal x(n)")
-
-    # Impulse response h(n)
-
-    h = Signal(INF)
-    h.set_value_at_time(0, 1)
-    h.set_value_at_time(1, 0.5)
-
-    h.plot("Impulse Response h(n)")
-
-    # LTI System
-    system = LTI_System(h)
-
-    # Output
-    y = system.output(x)
-    y.plot("Output Signal y(n)")
-
-    plt.show()
